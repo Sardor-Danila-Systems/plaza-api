@@ -156,6 +156,7 @@ model User {
   warehouseTransfersCreated      WarehouseTransfer[]    @relation("WarehouseTransferCreatedBy")
   warehouseTransfersCancelled    WarehouseTransfer[]    @relation("WarehouseTransferCancelledBy")
   attachmentsUploaded            Attachment[]
+  uysotSnapshots                 UysotSnapshot[]
 
   @@index([projectId, isActive])
 }
@@ -1440,4 +1441,38 @@ model AdvanceDeduction {
   @@unique([advanceId, payoutId])
   @@index([projectId, advanceId])
   @@index([projectId, payoutId])
+}
+
+// -----------------------------------------------------------------------
+// Uysot Boss — the sales system the company keeps flats, contracts, client
+// payments and client debts in. Until Uysot gives us an Open API key, the
+// data arrives as the Excel exports an owner uploads; later an API sync
+// writes the same snapshots. Company-wide, not tied to a CRM project.
+// -----------------------------------------------------------------------
+
+/// Which Uysot export a snapshot holds.
+enum UysotDataset {
+  /// «Список квартир»: every flat with price and sale status.
+  FLATS
+  /// «Договор»: sale contracts.
+  CONTRACTS
+  /// «Платежи»: client payments received.
+  PAYMENTS
+  /// «Задолженность»: overdue client payments.
+  DEBTS
+}
+
+/// The latest parsed copy of one Uysot export. A new import of a dataset
+/// replaces the previous row for it: these are point-in-time copies of
+/// another system, not history of our own.
+model UysotSnapshot {
+  id           String       @id @default(uuid()) @db.Uuid
+  dataset      UysotDataset @unique
+  fileName     String
+  rowCount     Int
+  /// Normalized rows (see src/modules/uysot/uysot.types.ts).
+  rows         Json
+  importedAt   DateTime     @default(now()) @db.Timestamptz(6)
+  importedById String       @db.Uuid
+  importedBy   User         @relation(fields: [importedById], references: [id], onDelete: Restrict, onUpdate: Restrict)
 }

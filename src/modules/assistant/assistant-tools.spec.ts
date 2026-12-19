@@ -52,6 +52,15 @@ function build() {
     },
     purchases: { list: jest.fn<(...args: unknown[]) => Promise<unknown>>() },
     inventory: { list: jest.fn<(...args: unknown[]) => Promise<unknown>>() },
+    uysot: {
+      load: jest
+        .fn<(...args: unknown[]) => Promise<unknown>>()
+        .mockResolvedValue({
+          data: { flats: [], contracts: [], payments: [], debts: [] },
+          asOf: { FLATS: null, CONTRACTS: null, PAYMENTS: null, DEBTS: null },
+          today: '2026-12-19',
+        }),
+    },
   };
   const tools = new AssistantTools(
     deps.projects as never,
@@ -63,6 +72,7 @@ function build() {
     deps.supplierLedger as never,
     deps.purchases as never,
     deps.inventory as never,
+    deps.uysot as never,
   );
   return { tools, deps };
 }
@@ -171,5 +181,71 @@ describe('AssistantTools', () => {
     const text = serialize({ rows: 'x'.repeat(100_000) });
     expect(text.length).toBeLessThan(41_000);
     expect(text).toContain('truncated');
+  });
+
+  it('says when the Uysot exports were never uploaded', async () => {
+    const { tools } = build();
+    const out = await tools.run(user(Role.OWNER), 'uysot_overview', {});
+    expect(out.isError).toBe(false);
+    expect(out.content).toContain('not loaded');
+  });
+
+  it('answers Uysot debts in the currency of each contract', async () => {
+    const { tools, deps } = build();
+    deps.uysot.load.mockResolvedValue({
+      data: {
+        flats: [],
+        contracts: [
+          { uysotId: '1', complex: "Marg'ilon Plaza", currency: 'USD' },
+        ],
+        payments: [],
+        debts: [
+          {
+            contractNumber: 'MP-1',
+            contractUysotId: '1',
+            complex: "Marg'ilon Plaza",
+            client: 'A',
+            debt: 400,
+            initialDebt: 0,
+            monthlyDebt: 400,
+            penalty: 0,
+            overdueDays: 9,
+          },
+        ],
+      },
+      asOf: {
+        FLATS: null,
+        CONTRACTS: '2026-12-19T10:00:00.000Z',
+        PAYMENTS: null,
+        DEBTS: '2026-12-19T10:00:00.000Z',
+      },
+      today: '2026-12-19',
+    });
+    const out = await tools.run(user(Role.ACCOUNTANT), 'uysot_debts', {
+      complex: 'margilon',
+    });
+    expect(out.isError).toBe(false);
+    const body = JSON.parse(out.content) as {
+      total: { USD: number; UZS: number };
+    };
+    expect(body.total).toEqual({ UZS: 0, USD: 400 });
+  });
+
+  it('rejects a bad Uysot filter', async () => {
+    const { tools, deps } = build();
+    deps.uysot.load.mockResolvedValue({
+      data: { flats: [], contracts: [], payments: [], debts: [] },
+      asOf: {
+        FLATS: '2026-12-19T10:00:00.000Z',
+        CONTRACTS: null,
+        PAYMENTS: null,
+        DEBTS: null,
+      },
+      today: '2026-12-19',
+    });
+    const out = await tools.run(user(Role.OWNER), 'uysot_flats', {
+      status: 'FREE',
+    });
+    expect(out.isError).toBe(true);
   });
 });

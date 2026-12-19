@@ -23,6 +23,8 @@ import { PurchasesService } from '../purchases/purchases.service.js';
 import { ListSuppliersQueryDto } from '../suppliers/dto/list-suppliers-query.dto.js';
 import { SupplierLedgerService } from '../suppliers/ledger/supplier-ledger.service.js';
 import { SuppliersService } from '../suppliers/suppliers.service.js';
+import * as uysotQuery from '../uysot/uysot-queries.js';
+import { UysotService } from '../uysot/uysot.service.js';
 
 /** Roles that may ask the assistant to prepare a write. */
 export const WRITER_ROLES: readonly Role[] = [Role.OWNER, Role.DEVELOPER];
@@ -177,6 +179,106 @@ const READ_TOOLS: Anthropic.Tool[] = [
   },
 ];
 
+const complex = {
+  type: 'string',
+  description:
+    'Residential complex (ЖК) name as in Uysot, e.g. "Avenue Plaza" or "Marg\'ilon Plaza"; part of the name is enough. Omit for all.',
+} as const;
+const limit = (max: number) =>
+  ({ type: 'integer', minimum: 1, maximum: max }) as const;
+
+/** Uysot Boss: the sales system (flats, buyers, contracts, client payments and debts). */
+const UYSOT_TOOLS: Anthropic.Tool[] = [
+  {
+    name: 'uysot_overview',
+    description:
+      'Flat sales from Uysot Boss, per residential complex: flats available / booked / sold, signed contracts and agreed sums (this month, last month, all time), client payments received, client debts. Start here for any question about apartments, sales, buyers, client payments or client debts. asOf says when each Uysot export was uploaded.',
+    input_schema: schema({ complex }),
+  },
+  {
+    name: 'uysot_flats',
+    description:
+      'Flats in Uysot with price and sale status, filtered; byBlock counts statuses per block. status: AVAILABLE (в продаже), BOOKED (бронь), SOLD (продана), RESERVED.',
+    input_schema: schema({
+      complex,
+      block: {
+        type: 'string',
+        description: 'Block, e.g. "5" or "5-Blok" or "A"',
+      },
+      status: {
+        type: 'string',
+        enum: ['AVAILABLE', 'BOOKED', 'SOLD', 'RESERVED'],
+      },
+      rooms: { type: 'integer', minimum: 1 },
+      floor: { type: 'integer' },
+      minArea: { type: 'number', description: 'm²' },
+      maxArea: { type: 'number', description: 'm²' },
+      maxPrice: {
+        type: 'number',
+        description: 'Whole-flat price ceiling, in the complex currency',
+      },
+      limit: limit(150),
+    }),
+  },
+  {
+    name: 'uysot_contracts',
+    description:
+      'Sale contracts from Uysot (who bought which flat, when, for how much, discount, initial payment, sales manager), newest first, with totals by employee and by month. Cancelled contracts are excluded unless status is CANCELLED or ALL. Use for "how much did we sell", "who bought flat N", "sales by manager".',
+    input_schema: schema({
+      complex,
+      ...period,
+      status: {
+        type: 'string',
+        enum: ['ACTIVE', 'INITIAL', 'COMPLETED', 'CANCELLED', 'ALL'],
+        description:
+          'ACTIVE = paying, INITIAL = signed but initial payment not made, COMPLETED = fully paid',
+      },
+      employee: { type: 'string', description: 'Sales manager name' },
+      search: {
+        type: 'string',
+        description: 'Client name, contract number, phone or flat number',
+      },
+      limit: limit(80),
+    }),
+  },
+  {
+    name: 'uysot_payments',
+    description:
+      'Client payments for flats recorded in Uysot, newest first, with totals; groupBy splits them by day, month, employee, method, complex or client. Payments made from the client balance are left out unless includeClientBalance (Uysot does the same in its income totals).',
+    input_schema: schema({
+      complex,
+      ...period,
+      search: { type: 'string', description: 'Client name or contract number' },
+      employee: { type: 'string' },
+      method: {
+        type: 'string',
+        description: 'Наличными, Карта, Банк, Баланс клиента',
+      },
+      includeClientBalance: { type: 'boolean' },
+      groupBy: {
+        type: 'string',
+        enum: ['day', 'month', 'employee', 'method', 'complex', 'client'],
+      },
+      limit: limit(100),
+    }),
+  },
+  {
+    name: 'uysot_debts',
+    description:
+      'Clients behind on their flat payments (Uysot «Задолженность»), largest debt first: amount, overdue days, due date, phone, sales manager. These are debts OF clients TO the company, not supplier debts.',
+    input_schema: schema({
+      complex,
+      minOverdueDays: { type: 'integer', minimum: 0 },
+      search: {
+        type: 'string',
+        description: 'Client name, contract number, phone or flat number',
+      },
+      employee: { type: 'string' },
+      limit: limit(100),
+    }),
+  },
+];
+
 const WRITE_TOOLS: Anthropic.Tool[] = [
   {
     name: 'propose_financial_transaction',
@@ -289,12 +391,13 @@ export class AssistantTools {
     private readonly supplierLedger: SupplierLedgerService,
     private readonly purchases: PurchasesService,
     private readonly inventory: InventoryBalancesService,
+    private readonly uysot: UysotService,
   ) {}
 
   definitions(user: AuthenticatedUser): Anthropic.Tool[] {
     return WRITER_ROLES.includes(user.role)
-      ? [...READ_TOOLS, ...WRITE_TOOLS]
-      : READ_TOOLS;
+      ? [...READ_TOOLS, ...UYSOT_TOOLS, ...WRITE_TOOLS]
+      : [...READ_TOOLS, ...UYSOT_TOOLS];
   }
 
   async run(
@@ -309,6 +412,9 @@ export class AssistantTools {
     try {
       if (name === 'propose_financial_transaction') {
         return await this.proposeTransaction(user, input);
+      }
+      if (name.startsWith('uysot_')) {
+        return await this.readUysot(name, input);
       }
       return {
         content: serialize(await this.read(user, name, input)),
@@ -382,6 +488,113 @@ export class AssistantTools {
     }
   }
 
+  /**
+   * Uysot data is company-wide sales data rather than a project's books;
+   * the assistant endpoint itself is limited to the roles allowed to see it.
+   */
+  private async readUysot(
+    name: string,
+    input: Record<string, unknown>,
+  ): Promise<ToolOutcome> {
+    const needs: Record<string, UysotDatasetName[]> = {
+      uysot_overview: ['FLATS', 'CONTRACTS', 'PAYMENTS', 'DEBTS'],
+      uysot_flats: ['FLATS'],
+      uysot_contracts: ['CONTRACTS'],
+      uysot_payments: ['PAYMENTS'],
+      uysot_debts: ['DEBTS', 'CONTRACTS'],
+    };
+    const datasets = needs[name];
+    if (!datasets) throw new ToolInputError(`Unknown tool ${name}`);
+    const { data, asOf, today } = await this.uysot.load();
+    const missing = datasets.filter((d) => !asOf[d]);
+    if (missing.length === datasets.length) {
+      return {
+        content: `Uysot data is not loaded yet (${missing.join(', ')}). Tell the owner to upload the Uysot Excel exports in the CRM section «Uysot».`,
+        isError: false,
+      };
+    }
+    const q = new UysotInput(input);
+    let result: unknown;
+    switch (name) {
+      case 'uysot_overview':
+        result = uysotQuery.overview(data, today, q.str('complex'));
+        break;
+      case 'uysot_flats':
+        result = uysotQuery.flats(data, {
+          complex: q.str('complex'),
+          block: q.str('block'),
+          status: q.oneOf('status', [
+            'AVAILABLE',
+            'BOOKED',
+            'SOLD',
+            'RESERVED',
+          ] as const),
+          rooms: q.num('rooms'),
+          floor: q.num('floor'),
+          minArea: q.num('minArea'),
+          maxArea: q.num('maxArea'),
+          maxPrice: q.num('maxPrice'),
+          limit: q.num('limit'),
+        });
+        break;
+      case 'uysot_contracts':
+        result = uysotQuery.contracts(data, {
+          complex: q.str('complex'),
+          dateFrom: q.date('dateFrom'),
+          dateTo: q.date('dateTo'),
+          status: q.oneOf('status', [
+            'ACTIVE',
+            'INITIAL',
+            'COMPLETED',
+            'CANCELLED',
+            'ALL',
+          ] as const),
+          employee: q.str('employee'),
+          search: q.str('search'),
+          limit: q.num('limit'),
+        });
+        break;
+      case 'uysot_payments':
+        result = uysotQuery.payments(data, {
+          complex: q.str('complex'),
+          dateFrom: q.date('dateFrom'),
+          dateTo: q.date('dateTo'),
+          search: q.str('search'),
+          employee: q.str('employee'),
+          method: q.str('method'),
+          includeClientBalance: q.bool('includeClientBalance'),
+          groupBy: q.oneOf('groupBy', [
+            'day',
+            'month',
+            'employee',
+            'method',
+            'complex',
+            'client',
+          ] as const),
+          limit: q.num('limit'),
+        });
+        break;
+      default:
+        result = uysotQuery.debts(data, {
+          complex: q.str('complex'),
+          minOverdueDays: q.num('minOverdueDays'),
+          search: q.str('search'),
+          employee: q.str('employee'),
+          limit: q.num('limit'),
+        });
+    }
+    const uploaded = Object.fromEntries(datasets.map((d) => [d, asOf[d]]));
+    return {
+      content: serialize({
+        source: 'Uysot Boss export',
+        uploaded,
+        today,
+        ...(result as object),
+      }),
+      isError: false,
+    };
+  }
+
   private async proposeTransaction(
     user: AuthenticatedUser,
     input: Record<string, unknown>,
@@ -421,6 +634,51 @@ export class AssistantTools {
         summary,
       },
     };
+  }
+}
+
+type UysotDatasetName = 'FLATS' | 'CONTRACTS' | 'PAYMENTS' | 'DEBTS';
+
+/** Loose reader for tool input: the model sometimes sends numbers as strings. */
+class UysotInput {
+  constructor(private readonly input: Record<string, unknown>) {}
+
+  str(field: string): string | undefined {
+    const v = this.input[field];
+    if (v === undefined || v === null || v === '') return undefined;
+    if (typeof v !== 'string' && typeof v !== 'number')
+      throw new ToolInputError(`${field} must be a string`);
+    return String(v).trim() || undefined;
+  }
+
+  num(field: string): number | undefined {
+    const v = this.input[field];
+    if (v === undefined || v === null || v === '') return undefined;
+    const n = typeof v === 'number' ? v : Number(v);
+    if (!Number.isFinite(n))
+      throw new ToolInputError(`${field} must be a number`);
+    return n;
+  }
+
+  bool(field: string): boolean | undefined {
+    const v = this.input[field];
+    if (v === undefined || v === null) return undefined;
+    return v === true || v === 'true';
+  }
+
+  date(field: string): string | undefined {
+    const v = this.str(field);
+    if (v !== undefined && !/^\d{4}-\d{2}-\d{2}$/.test(v))
+      throw new ToolInputError(`${field} must be YYYY-MM-DD`);
+    return v;
+  }
+
+  oneOf<T extends string>(field: string, allowed: readonly T[]): T | undefined {
+    const v = this.str(field);
+    if (v === undefined) return undefined;
+    if (!(allowed as readonly string[]).includes(v))
+      throw new ToolInputError(`${field} must be one of ${allowed.join(', ')}`);
+    return v as T;
   }
 }
 
