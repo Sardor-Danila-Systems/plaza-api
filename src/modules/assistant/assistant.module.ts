@@ -5,6 +5,7 @@ import { InventoryModule } from '../inventory/inventory.module.js';
 import { ProjectsModule } from '../projects/projects.module.js';
 import { PurchasesModule } from '../purchases/purchases.module.js';
 import { SuppliersModule } from '../suppliers/suppliers.module.js';
+import { UysotModule } from '../uysot/uysot.module.js';
 import { AssistantController } from './assistant.controller.js';
 import { AssistantTools } from './assistant-tools.js';
 import { AssistantVoiceService } from './assistant-voice.service.js';
@@ -18,6 +19,7 @@ import { AssistantService } from './assistant.service.js';
     SuppliersModule,
     PurchasesModule,
     InventoryModule,
+    UysotModule,
   ],
   controllers: [AssistantController],
   providers: [AssistantService, AssistantTools, AssistantVoiceService],

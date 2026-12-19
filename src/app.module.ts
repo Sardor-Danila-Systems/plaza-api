@@ -14,6 +14,7 @@ import { ProjectsModule } from './modules/projects/projects.module.js';
 import { PurchasesModule } from './modules/purchases/purchases.module.js';
 import { ReportsModule } from './modules/reports/reports.module.js';
 import { SuppliersModule } from './modules/suppliers/suppliers.module.js';
+import { UysotModule } from './modules/uysot/uysot.module.js';
 
 @Module({
   imports: [
@@ -32,6 +33,7 @@ import { SuppliersModule } from './modules/suppliers/suppliers.module.js';
     AnalyticsModule,
     ReportsModule,
     AssistantModule,
+    UysotModule,
   ],
 })
 export class AppModule {}
