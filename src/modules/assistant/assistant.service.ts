@@ -70,7 +70,7 @@ export class AssistantService {
     // question, so the system prompt and tools stay a stable cached prefix.
     messages.push({
       role: 'system',
-      content: this.contextNote(user, dto.currentProjectId),
+      content: this.contextNote(user, dto.currentProjectId, dto.voice),
     });
 
     const pendingActions: PendingActionDto[] = [];
@@ -179,6 +179,7 @@ export class AssistantService {
   private contextNote(
     user: AuthenticatedUser,
     currentProjectId?: string,
+    voice?: boolean,
   ): string {
     const today = new Date().toISOString().slice(0, 10);
     return [
@@ -187,7 +188,12 @@ export class AssistantService {
       currentProjectId
         ? `В интерфейсе открыт проект ${currentProjectId}; «этот проект» значит его.`
         : 'Конкретный проект в интерфейсе не выбран.',
-    ].join(' ');
+      voice
+        ? 'Вопрос задан голосом, ответ прочитают вслух: 2–4 коротких предложения обычной речью, без таблиц, списков и жирного; крупные суммы округляй («около 33 миллионов сумов»); отвечай на языке вопроса.'
+        : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
   }
 
   /** Executes a write the owner confirmed. Permissions are checked again, as the current user. */

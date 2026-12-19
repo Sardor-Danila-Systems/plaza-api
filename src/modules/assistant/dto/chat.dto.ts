@@ -4,6 +4,7 @@ import {
   ArrayMaxSize,
   ArrayMinSize,
   IsArray,
+  IsBoolean,
   IsIn,
   IsOptional,
   IsString,
@@ -45,6 +46,32 @@ export class ChatRequestDto {
   @IsOptional()
   @IsUUID()
   currentProjectId?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'The question was spoken and the reply will be read aloud: answer briefly, in plain sentences, without tables.',
+  })
+  @IsOptional()
+  @IsBoolean()
+  voice?: boolean;
+}
+
+export class SpeechRequestDto {
+  @ApiProperty({ description: 'The reply to read aloud (markdown is fine).' })
+  @IsString()
+  @MinLength(1)
+  @MaxLength(20_000)
+  text!: string;
+}
+
+export class TranscriptionResponseDto {
+  @ApiProperty() text!: string;
+  @ApiPropertyOptional({
+    nullable: true,
+    type: String,
+    description: 'Detected language (ISO 639-3), e.g. rus.',
+  })
+  language!: string | null;
 }
 
 export class PendingActionDto {

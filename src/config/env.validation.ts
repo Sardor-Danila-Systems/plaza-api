@@ -210,6 +210,30 @@ class EnvironmentVariables {
   @IsOptional()
   @IsString()
   ASSISTANT_MODEL: string = 'claude-opus-5-5';
+
+  // --- Assistant voice (ElevenLabs) ---
+
+  /** ElevenLabs API key (Text to Speech + Speech to Text permissions).
+   * Without it the voice endpoints answer 503; text chat still works. */
+  @IsOptional()
+  @IsString()
+  ELEVENLABS_API_KEY?: string;
+
+  /** The voice replies are spoken in. Default: "Pavel - Friendly and
+   * Natural", a conversational voice that speaks Russian, Tajik, Uzbek. */
+  @IsOptional()
+  @IsString()
+  ELEVENLABS_VOICE_ID: string = 's0DPr6jqEkdIvCvmnlE6';
+
+  /** Speech synthesis model; must cover ru, tg and uz. */
+  @IsOptional()
+  @IsString()
+  ELEVENLABS_TTS_MODEL: string = 'eleven_v4_turbo';
+
+  /** Speech recognition model. */
+  @IsOptional()
+  @IsString()
+  ELEVENLABS_STT_MODEL: string = 'scribe_v3';
 }
 
 /**

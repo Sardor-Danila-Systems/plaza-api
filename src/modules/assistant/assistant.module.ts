@@ -7,6 +7,7 @@ import { PurchasesModule } from '../purchases/purchases.module.js';
 import { SuppliersModule } from '../suppliers/suppliers.module.js';
 import { AssistantController } from './assistant.controller.js';
 import { AssistantTools } from './assistant-tools.js';
+import { AssistantVoiceService } from './assistant-voice.service.js';
 import { AssistantService } from './assistant.service.js';
 
 @Module({
@@ -19,6 +20,6 @@ import { AssistantService } from './assistant.service.js';
     InventoryModule,
   ],
   controllers: [AssistantController],
-  providers: [AssistantService, AssistantTools],
+  providers: [AssistantService, AssistantTools, AssistantVoiceService],
 })
 export class AssistantModule {}

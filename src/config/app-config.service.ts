@@ -152,4 +152,20 @@ export class AppConfigService {
   get assistantModel(): string {
     return this.configService.get('ASSISTANT_MODEL', { infer: true });
   }
+
+  get elevenLabsApiKey(): string | undefined {
+    return this.configService.get('ELEVENLABS_API_KEY', { infer: true });
+  }
+
+  get elevenLabsVoiceId(): string {
+    return this.configService.get('ELEVENLABS_VOICE_ID', { infer: true });
+  }
+
+  get elevenLabsTtsModel(): string {
+    return this.configService.get('ELEVENLABS_TTS_MODEL', { infer: true });
+  }
+
+  get elevenLabsSttModel(): string {
+    return this.configService.get('ELEVENLABS_STT_MODEL', { infer: true });
+  }
 }
